@@ -125,6 +125,13 @@ def remote_module(monkeypatch):
         rc_auto_encode=lambda value: value,
         rc_auto_decode=lambda value, **_kwargs: value,
     )
+    status_spec = importlib.util.spec_from_file_location(
+        f"{PACKAGE_NAME}.status",
+        ROOT / "custom_components" / "localtuya_rc" / "status.py",
+    )
+    status_module = importlib.util.module_from_spec(status_spec)
+    monkeypatch.setitem(sys.modules, status_spec.name, status_module)
+    status_spec.loader.exec_module(status_module)
 
     spec = importlib.util.spec_from_file_location(
         f"{PACKAGE_NAME}.remote", REMOTE_PATH
@@ -270,6 +277,31 @@ def test_protocol_35_err900_stays_available_after_wake(remote_module):
     assert remote.available is True
     assert device_class.instance.status_calls == 2
     assert device_class.instance.study_end_calls == 1
+    assert device_class.instance.closed is False
+
+
+def test_hub_without_dp_query_stays_available(remote_module):
+    """IRC01_T1 answers every status() with this text and still sends commands.
+
+    The payload is a decrypted frame, so the hub is online. control type 1
+    is the one the user picked; guessing it from the reply is impossible.
+    """
+
+    reply = {
+        "Error": "Invalid JSON Response from Device",
+        "Err": "900",
+        "Payload": "json obj data unvalid",
+    }
+    remote, device_class = _make_remote(
+        remote_module,
+        [reply, reply],
+        control_type=1,
+        protocol_version="3.5",
+    )
+    remote._update_availibility_locked()
+
+    assert remote.available is True
+    assert remote._dps == {}
     assert device_class.instance.closed is False
 
 

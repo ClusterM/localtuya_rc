@@ -67,6 +67,7 @@ def _load_config_flow():
         "tinytuya",
         Contrib=types.SimpleNamespace(IRRemoteControlDevice=object),
         Cloud=Cloud,
+        ERR_JSON=900,
     )
     tinytuya.__path__ = []
 
@@ -79,6 +80,13 @@ def _load_config_flow():
     const_module = importlib.util.module_from_spec(const_spec)
     sys.modules[const_spec.name] = const_module
     const_spec.loader.exec_module(const_module)
+
+    status_spec = importlib.util.spec_from_file_location(
+        f"{PACKAGE_NAME}.status", PACKAGE_DIR / "status.py"
+    )
+    status_module = importlib.util.module_from_spec(status_spec)
+    sys.modules[status_spec.name] = status_module
+    status_spec.loader.exec_module(status_module)
 
     spec = importlib.util.spec_from_file_location(
         f"{PACKAGE_NAME}.config_flow", PACKAGE_DIR / "config_flow.py"
@@ -155,7 +163,23 @@ def test_protocol_35_err900_with_control_type_is_a_successful_probe():
         "device-id", "192.0.2.10", "local-key", "3.5", 2
     )
 
-    assert flow._probe_failure(status, None, "3.5", device) is None
+    assert flow._probe_failure(status, None, "3.5", device, "2") is None
+
+
+def test_auto_does_not_guess_control_type_for_a_hub_without_dp_query():
+    """status() cannot tell control type 1 from 2 on these hubs."""
+
+    class FakeDevice:
+        control_type = 2
+
+    flow = CONFIG_FLOW.LocalTuyaIRConfigFlow()
+    status = {
+        "Error": "Invalid JSON Response from Device",
+        "Err": "900",
+        "invalid_json": "json obj data unvalid",
+    }
+
+    assert flow._probe_failure(status, None, 3.5, FakeDevice(), "Auto") == "no_control_type"
 
 
 def test_err900_on_protocol_33_is_still_a_failure():

@@ -47,6 +47,7 @@ from homeassistant.components.remote import (
 from homeassistant.helpers.storage import Store
 
 from .rc_encoder import rc_auto_encode, rc_auto_decode
+from .status import dp_query_unsupported
 
 PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
     {
@@ -478,17 +479,23 @@ class TuyaRC(RemoteEntity):
                 )
                 self._device.study_end()
                 status = self._device.status()
-            # Protocol 3.5 Smart IR hubs keep returning ERR 900 after the wake
-            # probe: the handshake is valid, they just have no datapoint JSON.
-            # Marking that unavailable blocks every service call. Older
-            # protocols still require a clean status or an empty packet.
-            # Based on the setup fix by @dredwater
-            # (https://github.com/dredwater/localtuya_rc), issue #24.
-            if self._err900_means_reachable(status):
+            # Hubs without DP_QUERY (IRC01_T1 and the same family) keep
+            # answering "json obj data unvalid" after the wake probe. The
+            # decrypted frame means they are online; do not mark them
+            # unavailable and do not store the error dict as datapoints.
+            # From @ohle90, issue #46.
+            # A protocol 3.5 ERR 900 with a known control type is the same
+            # idea for hubs whose payload text differs. Based on @dredwater,
+            # issue #24.
+            if (
+                dp_query_unsupported(status)
+                and self._device
+                and self._device.control_type in (1, 2)
+            ) or self._err900_means_reachable(status):
                 _LOGGER.debug(
                     "Treating protocol %s status Err=900 as reachable; control_type=%s was accepted.",
                     self._protocol_version,
-                    self._device.control_type,
+                    self._device.control_type if self._device else None,
                 )
                 status = None
             _LOGGER.debug("Device status: %s", status)

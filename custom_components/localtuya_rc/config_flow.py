@@ -6,6 +6,7 @@ import tinytuya
 from tinytuya import Contrib, Cloud
 
 from .const import *
+from .status import dp_query_unsupported
 
 from homeassistant import config_entries
 from homeassistant.core import callback
@@ -265,8 +266,36 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         return True
 
-    def _probe_failure(self, status, exception, version, device):
-        """Classify a probe, treating a 3.5 ERR 900 handshake as success."""
+    @staticmethod
+    def _explicit_control_type(value):
+        """Return True when the user picked control type 1 or 2, not Auto."""
+        return value not in (None, "", "Auto", 0, "0")
+
+    def _probe_failure(self, status, exception, version, device, control_type_input="Auto"):
+        """Classify a probe.
+
+        A hub with no DP_QUERY answers with the decrypted text
+        "json obj data unvalid". That proves the key and protocol, but not
+        which control type the hub uses (IRC01_T1 needs 1, other Smart IR
+        hubs need 2, and status() cannot tell them apart). Accept only a
+        control type the user chose. Auto must ask instead of storing the
+        first guess.
+
+        Any other protocol 3.5 ERR 900 with a control type already in hand
+        is still a successful handshake.
+        """
+        if dp_query_unsupported(status):
+            if (
+                self._explicit_control_type(control_type_input)
+                and device
+                and device.control_type in (1, 2)
+            ):
+                _LOGGER.debug(
+                    "Hub has no DP_QUERY; accepting explicit control_type=%s",
+                    device.control_type,
+                )
+                return None
+            return "no_control_type"
         if self._is_err900_handshake_ok(status, version, device):
             return None
         return self._classify_test_failure(status, exception)
@@ -333,6 +362,10 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             last_failure = "cannot_connect"
             last_status = None
             last_exception = None
+            # A no-DP_QUERY reply identifies the right protocol. Stop there
+            # and ask for a control type instead of trying older versions,
+            # which would replace the hint with a protocol mismatch.
+            ask_for_control_type = False
             for version in try_versions:
                 _LOGGER.debug("Trying protocol version %s", version)
                 status = None
@@ -358,14 +391,17 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         continue
                     last_status = status
                     last_exception = None
-                    classified = self._probe_failure(status, None, version, device)
+                    classified = self._probe_failure(status, None, version, device, ct_input)
                     if classified is None:
                         version_ok = version
                         break
                     last_failure = classified
+                    if classified == "no_control_type":
+                        ask_for_control_type = True
+                        break
                     if self._control_type_probe_exhausted(classified):
                         break
-                if version_ok:
+                if version_ok or ask_for_control_type:
                     break
             if not version_ok:
                 errors["base"] = last_failure
@@ -467,7 +503,7 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 data_schema=vol.Schema({})
             )
 
-        classified = self._probe_failure(status, None, protocol_version, device)
+        classified = self._probe_failure(status, None, protocol_version, device, control_type)
         if classified is not None:
             return self.async_show_form(
                 step_id="reconfigure_scan",
@@ -506,7 +542,7 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = self._classify_test_failure(None, e) or "cannot_connect"
 
             if "base" not in errors:
-                classified = self._probe_failure(status, None, protocol_version, device)
+                classified = self._probe_failure(status, None, protocol_version, device, control_type)
                 if classified is not None:
                     errors["base"] = classified
 
