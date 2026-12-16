@@ -200,6 +200,12 @@ class TuyaRC(RemoteEntity):
             self._device_RF = None
             _LOGGER.debug("RF device %s deinitialized.", self._dev_id)
 
+    @staticmethod
+    def _update_entry_data(hass, entry, new_data):
+        """Store data detected at runtime without reloading the entry; runs on the event loop."""
+        hass.data.setdefault(DOMAIN, {}).setdefault(entry.entry_id, {})["entry_data"] = dict(new_data)
+        hass.config_entries.async_update_entry(entry, data=new_data)
+
     def _persist_control_type(self, control_type):
         """Persist a freshly detected control_type to the config entry.
 
@@ -219,7 +225,7 @@ class TuyaRC(RemoteEntity):
         entry = self._entry
 
         def _do_update():
-            hass.config_entries.async_update_entry(entry, data=new_data)
+            self._update_entry_data(hass, entry, new_data)
 
         hass.loop.call_soon_threadsafe(_do_update)
         _LOGGER.debug("Persisted control_type=%s for %s", control_type, self._dev_id)
@@ -242,7 +248,7 @@ class TuyaRC(RemoteEntity):
 
         def _do_update():
             new_data = {**entry.data, CONF_HAS_TEMP_HUMIDITY_SENSOR: True}
-            hass.config_entries.async_update_entry(entry, data=new_data)
+            self._update_entry_data(hass, entry, new_data)
 
         hass.loop.call_soon_threadsafe(_do_update)
         _LOGGER.debug("Persisted has_temp_humidity_sensor=True for %s", self._dev_id)

@@ -65,6 +65,7 @@ class _FakeConfigEntries:
     def __init__(self, unload_result=True, fail_platforms=()):
         self.forward_calls = []
         self.unload_calls = []
+        self.reload_calls = []
         self._unload_result = unload_result
         self._fail_platforms = fail_platforms
 
@@ -77,8 +78,8 @@ class _FakeConfigEntries:
         self.unload_calls.append(list(platforms))
         return self._unload_result
 
-    async def async_reload(self, _entry_id):
-        pass
+    async def async_reload(self, entry_id):
+        self.reload_calls.append(entry_id)
 
 
 class _FakeHass:
@@ -202,6 +203,39 @@ def test_unload_entry_only_unloads_remote_and_sensor_when_infrared_unavailable(
     assert hass.config_entries.unload_calls == [
         [module.Platform.REMOTE, module.Platform.SENSOR]
     ]
+
+
+# --- update_listener ---
+
+
+def test_update_listener_skips_reload_for_data_written_by_the_integration(monkeypatch):
+    """Issue #52: persisting the detected control type reloaded the entry."""
+    module = _load_init_module(monkeypatch, has_infrared_platform=False)
+    hass = _FakeHass()
+    entry = _FakeEntry()
+    entry.data = {"control_type": 0}
+    asyncio.run(module.async_setup_entry(hass, entry))
+
+    entry.data = {"control_type": 1}
+    hass.data[module.DOMAIN][entry.entry_id]["entry_data"] = dict(entry.data)
+    asyncio.run(module.update_listener(hass, entry))
+
+    assert hass.config_entries.reload_calls == []
+
+
+def test_update_listener_reloads_after_options_flow_changes(monkeypatch):
+    module = _load_init_module(monkeypatch, has_infrared_platform=False)
+    hass = _FakeHass()
+    entry = _FakeEntry()
+    entry.data = {"control_type": 1, "persistent_connection": False}
+    asyncio.run(module.async_setup_entry(hass, entry))
+
+    entry.data = {"control_type": 0, "persistent_connection": False}
+    asyncio.run(module.update_listener(hass, entry))
+    entry.options = {"control_type": 0, "persistent_connection": False}
+    asyncio.run(module.update_listener(hass, entry))
+
+    assert hass.config_entries.reload_calls == [entry.entry_id, entry.entry_id]
 
 
 def test_unload_entry_retains_hass_data_when_unload_fails(monkeypatch):

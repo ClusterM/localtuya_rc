@@ -176,6 +176,7 @@ class _FakeConfigEntries:
 
 class _FakeHass:
     def __init__(self):
+        self.data = {}
         self.config_entries = _FakeConfigEntries()
         self.loop = types.SimpleNamespace(call_soon_threadsafe=lambda fn: fn())
 
@@ -275,6 +276,20 @@ def test_persists_has_temp_humidity_sensor_once_detected(remote_module):
     remote._update_availibility_locked()
 
     assert entry.data["has_temp_humidity_sensor"] is True
+
+
+def test_persisted_data_is_recorded_so_the_entry_is_not_reloaded(remote_module):
+    """update_listener skips the reload when entry.data matches this record."""
+    entry = types.SimpleNamespace(data={}, entry_id="entry-1")
+    remote, _device = _make_remote(
+        remote_module, [{"dps": {"101": 231, "102": 65}}], entry=entry
+    )
+    remote.hass = _FakeHass()
+
+    remote._update_availibility_locked()
+
+    assert entry.data == {"control_type": 1, "has_temp_humidity_sensor": True}
+    assert remote.hass.data["localtuya_rc"]["entry-1"]["entry_data"] == entry.data
 
 
 def test_does_not_persist_when_dps_absent(remote_module):

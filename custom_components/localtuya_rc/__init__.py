@@ -22,6 +22,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     """Set up Tuya Remote Control from a config entry."""
     _LOGGER.debug("Setting up entry")
 
+    hass.data.setdefault(DOMAIN, {}).setdefault(entry.entry_id, {}).update(
+        entry_data=dict(entry.data), entry_options=dict(entry.options)
+    )
+
     # Must finish before "sensor"/"infrared" below: both need the remote
     # entity already registered in hass.data.
     await hass.config_entries.async_forward_entry_setups(entry, [Platform.REMOTE])
@@ -59,5 +63,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
 
 async def update_listener(hass: HomeAssistant, entry: ConfigEntry):
     """Handle options update."""
+    # The remote entity records here the data it writes by itself (detected
+    # control type, temperature/humidity sensor flag); that needs no reload.
+    seen = hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
+    if seen.get("entry_data") == dict(entry.data) and seen.get("entry_options") == dict(entry.options):
+        _LOGGER.debug("Entry %s updated by the integration itself, not reloading", entry.entry_id)
+        return
     _LOGGER.debug("Options update for %s: %s", entry.entry_id, entry.options)
     await hass.config_entries.async_reload(entry.entry_id)
