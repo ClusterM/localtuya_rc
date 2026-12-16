@@ -112,6 +112,13 @@ def test_rc5_frames_with_different_toggle_lengths_still_decode():
         assert rc_encoder.rc_auto_decode(first + [90000] + second) == "rc5:addr=0x10,cmd=0x00"
 
 
+@pytest.mark.parametrize("toggle", [0, 1])
+def test_rc5_encode_round_trips_every_command(toggle):
+    for cmd in range(0x80):
+        frame = rc_encoder.rc5_encode(0x05, cmd, toggle=toggle)
+        assert rc_encoder.rc5_decode(frame) == f"addr=0x05,cmd=0x{cmd:02X}"
+
+
 def test_repeated_ac_frame_decodes_as_double():
     frame = rc_encoder.rc_auto_encode("ac:addr=0x12,cmd=0x1234")
 

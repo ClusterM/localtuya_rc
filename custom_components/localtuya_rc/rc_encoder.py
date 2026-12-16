@@ -304,7 +304,7 @@ def rc5_encode(addr, cmd, toggle=None):
                 (((cmd << 1) & 0x80) ^ 0x80)
                 | (toggle << 6)
                 | ((addr & 0b11111) << 1)
-                | ((cmd >> 6) & 1),
+                | ((cmd >> 5) & 1),
                 (cmd & 0b11111) << 3
             ]
     return manchester.encode(values, RC5_T, 13, RC5_START, phase=False, msb_first=True)
