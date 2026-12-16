@@ -551,7 +551,7 @@ def pioneer_decode(values):
     if data[0] != data[1] ^ 0xFF or data[2] != data[3] ^ 0xFF:
         raise ValueError("Invalid Pioneer xored data")
     addr = data[0]
-    cmd = data[1]
+    cmd = data[2]
     return f"addr=0x{addr:02X},cmd=0x{cmd:02X}"
 
 def pioneer_encode(addr, cmd):

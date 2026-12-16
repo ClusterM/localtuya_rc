@@ -119,6 +119,11 @@ def test_rc5_encode_round_trips_every_command(toggle):
         assert rc_encoder.rc5_decode(frame) == f"addr=0x05,cmd=0x{cmd:02X}"
 
 
+def test_pioneer_decode_reads_the_command_byte():
+    frame = rc_encoder.pioneer_encode(0xAA, 0x1C)
+    assert rc_encoder.pioneer_decode(frame) == "addr=0xAA,cmd=0x1C"
+
+
 def test_repeated_ac_frame_decodes_as_double():
     frame = rc_encoder.rc_auto_encode("ac:addr=0x12,cmd=0x1234")
 
