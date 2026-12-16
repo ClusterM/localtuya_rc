@@ -125,6 +125,13 @@ def remote_module(monkeypatch):
         rc_auto_encode=lambda value: value,
         rc_auto_decode=lambda value, **_kwargs: value,
     )
+    status_spec = importlib.util.spec_from_file_location(
+        f"{PACKAGE_NAME}.status",
+        ROOT / "custom_components" / "localtuya_rc" / "status.py",
+    )
+    status_module = importlib.util.module_from_spec(status_spec)
+    monkeypatch.setitem(sys.modules, status_spec.name, status_module)
+    status_spec.loader.exec_module(status_module)
 
     spec = importlib.util.spec_from_file_location(
         f"{PACKAGE_NAME}.remote", REMOTE_PATH
@@ -139,7 +146,13 @@ def _status_error(code):
     return {"Error": "Device error", "Err": code, "Payload": None}
 
 
-def _make_remote(remote_module, statuses, control_type=1, study_end_error=None):
+def _make_remote(
+    remote_module,
+    statuses,
+    control_type=1,
+    study_end_error=None,
+    protocol_version="3.3",
+):
     class Device:
         instance = None
 
@@ -169,7 +182,7 @@ def _make_remote(remote_module, statuses, control_type=1, study_end_error=None):
         "device-id",
         "127.0.0.1",
         "local-key",
-        "3.3",
+        protocol_version,
         control_type=control_type,
     ), Device
 
@@ -208,8 +221,8 @@ def test_reachable_silent_device_wakes_after_study_end(
 
 @pytest.mark.parametrize(
     "retry_status",
-    [None, _status_error("902"), _status_error("900")],
-    ids=["empty-response", "timeout", "json-error"],
+    [_status_error("902"), _status_error("900")],
+    ids=["timeout", "json-error"],
 )
 def test_silent_device_remains_unavailable_after_one_wake_retry(
     remote_module, retry_status
@@ -222,6 +235,102 @@ def test_silent_device_remains_unavailable_after_one_wake_retry(
     assert remote.available is False
     assert device_class.instance.status_calls == 2
     assert device_class.instance.study_end_calls == 1
+    assert device_class.instance.closed is True
+
+
+def test_device_without_datapoints_stays_available_after_wake_retry(
+    remote_module,
+):
+    """An empty reply means reachable with no datapoints, not offline.
+
+    Some IR blasters expose no datapoints, so status() returns None every
+    time while send_button() works. Home Assistant skips service calls for an
+    unavailable entity, so treating that as offline made the remote unusable.
+    """
+
+    remote, device_class = _make_remote(remote_module, [None, None])
+    remote._update_availibility_locked()
+
+    assert remote.available is True
+    assert device_class.instance.status_calls == 2
+    assert device_class.instance.study_end_calls == 1
+    assert device_class.instance.closed is False
+
+
+def test_protocol_35_err900_stays_available_after_wake(remote_module):
+    """A 3.5 Smart IR hub that only answers ERR 900 is still reachable.
+
+    These hubs finish the handshake and accept a control type, then return
+    tinytuya ERR 900 because they have no datapoint JSON. Home Assistant
+    skips service calls for an unavailable entity, so treating that reply as
+    offline made the remote impossible to use. See issue #24.
+    """
+
+    remote, device_class = _make_remote(
+        remote_module,
+        [_status_error("900"), _status_error(900)],
+        control_type=2,
+        protocol_version="3.5",
+    )
+    remote._update_availibility_locked()
+
+    assert remote.available is True
+    assert device_class.instance.status_calls == 2
+    assert device_class.instance.study_end_calls == 1
+    assert device_class.instance.closed is False
+
+
+def test_hub_without_dp_query_stays_available(remote_module):
+    """IRC01_T1 answers every status() with this text and still sends commands.
+
+    The payload is a decrypted frame, so the hub is online. control type 1
+    is the one the user picked; guessing it from the reply is impossible.
+    """
+
+    reply = {
+        "Error": "Invalid JSON Response from Device",
+        "Err": "900",
+        "Payload": "json obj data unvalid",
+    }
+    remote, device_class = _make_remote(
+        remote_module,
+        [reply, reply],
+        control_type=1,
+        protocol_version="3.5",
+    )
+    remote._update_availibility_locked()
+
+    assert remote.available is True
+    assert remote._dps == {}
+    assert device_class.instance.closed is False
+
+
+def test_protocol_35_err900_without_control_type_stays_unavailable(remote_module):
+    """ERR 900 does not hide a failed control-type detection."""
+
+    remote, device_class = _make_remote(
+        remote_module,
+        [_status_error("900")],
+        control_type=0,
+        protocol_version=3.5,
+    )
+    remote._update_availibility_locked()
+
+    assert remote.available is False
+    assert device_class.instance.study_end_calls == 0
+    assert device_class.instance.closed is True
+
+
+def test_device_without_datapoints_needs_a_detected_control_type(remote_module):
+    """An empty reply does not hide a failed control type detection."""
+
+    remote, device_class = _make_remote(
+        remote_module, [None], control_type=0
+    )
+    remote._update_availibility_locked()
+
+    assert remote.available is False
+    assert device_class.instance.study_end_calls == 0
     assert device_class.instance.closed is True
 
 
@@ -299,3 +408,82 @@ def test_requires_tinytuya_timeout_error_support():
     version = tuple(int(part) for part in requirement.split(">=", 1)[1].split("."))
 
     assert version >= (1, 20, 0)
+
+
+def _make_remote_with_answers(remote_module, answers):
+    """Build a remote whose devices share one list of answers across re-inits."""
+
+    class Device:
+        def __init__(self, **_kwargs):
+            self.control_type = 1
+
+        def status(self):
+            return answers.pop(0)
+
+        def study_end(self):
+            pass
+
+        def close(self):
+            pass
+
+    remote_module.Contrib.IRRemoteControlDevice = Device
+    return remote_module.TuyaRC(
+        "Test",
+        "device-id",
+        "127.0.0.1",
+        "local-key",
+        "3.3",
+        control_type=1,
+    )
+
+
+def test_standing_outage_is_logged_once_not_on_every_poll(remote_module, caplog):
+    """An unreachable device logs one error, then debug lines, then one recovery line."""
+    import logging
+
+    remote = _make_remote_with_answers(
+        remote_module, [_status_error("901")] * 3 + [{"dps": {}}]
+    )
+    caplog.set_level(logging.DEBUG, logger=remote_module.__name__)
+
+    for _ in range(3):
+        remote._update_availibility_locked()
+
+    assert remote.available is False
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(errors) == 1
+    assert "not available" in errors[0].getMessage()
+    repeats = [
+        r
+        for r in caplog.records
+        if r.levelno == logging.DEBUG and "not available" in r.getMessage()
+    ]
+    assert len(repeats) == 2
+
+    remote._update_availibility_locked()
+
+    assert remote.available is True
+    recovered = [
+        r
+        for r in caplog.records
+        if r.levelno == logging.INFO and "available again" in r.getMessage()
+    ]
+    assert len(recovered) == 1
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+
+
+def test_a_second_outage_is_logged_again(remote_module, caplog):
+    """After a recovery the next outage logs its own error."""
+    import logging
+
+    remote = _make_remote_with_answers(
+        remote_module,
+        [_status_error("901"), {"dps": {}}, _status_error("901")],
+    )
+    caplog.set_level(logging.DEBUG, logger=remote_module.__name__)
+
+    for _ in range(3):
+        remote._update_availibility_locked()
+
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(errors) == 2

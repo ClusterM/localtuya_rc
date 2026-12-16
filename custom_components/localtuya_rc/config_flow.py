@@ -194,8 +194,39 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_schema=schema
         )
 
+    @staticmethod
+    def _coerce_protocol_version(version):
+        """Return a numeric Tuya protocol version, or None when it is not one."""
+        try:
+            return float(version)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _control_type_candidates(control_type_input, protocol_version):
+        """Return control types to probe, most likely first.
+
+        Newer Smart IR hubs use control_type 2 (DPS 1-13). Older hubs use
+        control_type 1 (DPS 201/202). Passing 0 makes tinytuya autodetect,
+        which these hubs reject with "control_type= must be set manually",
+        so Auto tries the explicit types before that fallback. An explicit
+        choice is used as-is.
+
+        Based on the setup fix by @dredwater (https://github.com/dredwater/localtuya_rc).
+        """
+        if control_type_input not in (None, "", "Auto"):
+            return [int(control_type_input)]
+        version = LocalTuyaIRConfigFlow._coerce_protocol_version(protocol_version)
+        if version is not None and version >= 3.4:
+            return [2, 1, 0]
+        return [1, 2, 0]
+
     def _test_connection(self, dev_id, address, local_key, version, control_type=0):
-        _LOGGER.debug("Testing connection to %s at %s with key %s, control_type=%s", dev_id, address, local_key, control_type)
+        version = self._coerce_protocol_version(version)
+        _LOGGER.debug(
+            "Testing connection to %s at %s with key %s, control_type=%s, version=%s",
+            dev_id, address, local_key, control_type, version,
+        )
         device = Contrib.IRRemoteControlDevice(
             dev_id=dev_id,
             address=address,
@@ -209,6 +240,70 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         status = device.status()
         _LOGGER.debug("Connection test status: %s, control type detected: %s", status, device.control_type)
         return device, status
+
+    def _is_err900_handshake_ok(self, status, version, device):
+        """Return True when ERR 900 is a successful handshake, not a failure.
+
+        Protocol 3.5 Smart IR hubs complete the local handshake and accept a
+        control type, then answer status() with tinytuya ERR 900 ("json obj
+        data unvalid") because they have no datapoint map to return. Commands
+        still work on that connection. See issue #24.
+        """
+        if not isinstance(status, dict) or "Error" not in status:
+            return False
+        if str(status.get("Err", "")).strip() != "900":
+            return False
+        numeric = self._coerce_protocol_version(version)
+        if numeric is None or numeric < 3.5:
+            return False
+        if not device or device.control_type not in (1, 2):
+            return False
+        _LOGGER.debug(
+            "Accepting protocol %s control_type=%s despite ERR 900; "
+            "the handshake succeeded and the control type is set.",
+            numeric,
+            device.control_type,
+        )
+        return True
+
+    @staticmethod
+    def _explicit_control_type(value):
+        """Return True when the user picked control type 1 or 2, not Auto."""
+        return value not in (None, "", "Auto", 0, "0")
+
+    def _probe_failure(self, status, exception, version, device, control_type_input="Auto"):
+        """Classify a probe.
+
+        A hub with no DP_QUERY answers with the decrypted text
+        "json obj data unvalid". That proves the key and protocol, but not
+        which control type the hub uses (IRC01_T1 needs 1, other Smart IR
+        hubs need 2, and status() cannot tell them apart). Accept only a
+        control type the user chose. Auto must ask instead of storing the
+        first guess.
+
+        Any other protocol 3.5 ERR 900 with a control type already in hand
+        is still a successful handshake.
+        """
+        if dp_query_unsupported(status):
+            if (
+                self._explicit_control_type(control_type_input)
+                and device
+                and device.control_type in (1, 2)
+            ):
+                _LOGGER.debug(
+                    "Hub has no DP_QUERY; accepting explicit control_type=%s",
+                    device.control_type,
+                )
+                return None
+            return "no_control_type"
+        if self._is_err900_handshake_ok(status, version, device):
+            return None
+        return self._classify_test_failure(status, exception)
+
+    @staticmethod
+    def _control_type_probe_exhausted(failure_key):
+        """True when another control type cannot fix this protocol or key error."""
+        return failure_key in {"protocol_mismatch", "bad_key_or_version"}
 
     @staticmethod
     def _classify_test_failure(status, exception):
@@ -227,11 +322,6 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             "908": "protocol_mismatch",       # ERR_DEVTYPE
             "914": "bad_key_or_version",      # ERR_KEY_OR_VER
         }
-        if dp_query_unsupported(status):
-            # The hub decrypted our request and answered; it simply has no
-            # DP_QUERY. Treat as reachable, the caller still needs a
-            # control_type (auto-detection also relies on status()).
-            return None
         if isinstance(status, dict) and "Error" in status:
             err = str(status.get("Err", "")).strip()
             return err_code_map.get(err, "cannot_connect")
@@ -260,8 +350,10 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             # constructor so tinytuya skips its own (sometimes flaky) detection
             # and uses the supplied value as authoritative.
             ct_input = user_input[CONF_CONTROL_TYPE]
-            ct_param = 0 if ct_input == "Auto" else int(ct_input)
-            # Bruteforce the protocol version (in order of preference)
+            # Bruteforce the protocol version (in order of preference).
+            # For each version, try the likely control types. A protocol or key
+            # mismatch is independent of control type, so that attempt moves on
+            # to the next version instead of opening more connections.
             try_versions = TUYA_VERSIONS if user_input[CONF_PROTOCOL_VERSION] == "Auto" else [user_input[CONF_PROTOCOL_VERSION]]
             version_ok = None
             device = None
@@ -270,31 +362,47 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             last_failure = "cannot_connect"
             last_status = None
             last_exception = None
+            # A no-DP_QUERY reply identifies the right protocol. Stop there
+            # and ask for a control type instead of trying older versions,
+            # which would replace the hint with a protocol mismatch.
+            ask_for_control_type = False
             for version in try_versions:
                 _LOGGER.debug("Trying protocol version %s", version)
                 status = None
-                try:
-                    device, status = await self.hass.async_add_executor_job(
-                        self._test_connection,
-                        user_input[CONF_DEVICE_ID],
-                        user_input[CONF_HOST],
-                        user_input[CONF_LOCAL_KEY],
-                        version,
-                        ct_param,
-                    )
-                except Exception as e:
-                    _LOGGER.error("Device test error, exception %s: %s", type(e), e, exc_info=True)
-                    last_exception = e
-                    last_status = None
-                    last_failure = self._classify_test_failure(None, e) or last_failure
-                    continue
-                last_status = status
-                last_exception = None
-                classified = self._classify_test_failure(status, None)
-                if classified is None:
-                    version_ok = version
+                for ct_param in self._control_type_candidates(ct_input, version):
+                    _LOGGER.debug("Trying control type %s for protocol version %s", ct_param, version)
+                    try:
+                        device, status = await self.hass.async_add_executor_job(
+                            self._test_connection,
+                            user_input[CONF_DEVICE_ID],
+                            user_input[CONF_HOST],
+                            user_input[CONF_LOCAL_KEY],
+                            version,
+                            ct_param,
+                        )
+                    except Exception as e:
+                        _LOGGER.error(
+                            "Device test exception for protocol=%s control_type=%s: %s",
+                            version, ct_param, e, exc_info=True,
+                        )
+                        last_exception = e
+                        last_status = None
+                        last_failure = self._classify_test_failure(None, e) or last_failure
+                        continue
+                    last_status = status
+                    last_exception = None
+                    classified = self._probe_failure(status, None, version, device, ct_input)
+                    if classified is None:
+                        version_ok = version
+                        break
+                    last_failure = classified
+                    if classified == "no_control_type":
+                        ask_for_control_type = True
+                        break
+                    if self._control_type_probe_exhausted(classified):
+                        break
+                if version_ok or ask_for_control_type:
                     break
-                last_failure = classified
             if not version_ok:
                 errors["base"] = last_failure
                 _LOGGER.error(
@@ -381,10 +489,12 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 data_schema=vol.Schema({})
             )
 
-        # Test connection at the new IP
+        # Test connection at the new IP, using the control type already stored
+        # for this device so a 3.5 hub that answers ERR 900 can be re-checked.
+        control_type = config.get(CONF_CONTROL_TYPE) or 0
         try:
             device, status = await self.hass.async_add_executor_job(
-                self._test_connection, dev_id, new_ip, local_key, float(protocol_version))
+                self._test_connection, dev_id, new_ip, local_key, protocol_version, control_type)
         except Exception as e:
             _LOGGER.error("Connection test error at %s: %s", new_ip, e, exc_info=True)
             return self.async_show_form(
@@ -393,7 +503,7 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 data_schema=vol.Schema({})
             )
 
-        classified = self._classify_test_failure(status, None)
+        classified = self._probe_failure(status, None, protocol_version, device, control_type)
         if classified is not None:
             return self.async_show_form(
                 step_id="reconfigure_scan",
@@ -420,18 +530,19 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             local_key = config[CONF_LOCAL_KEY]
             protocol_version = config[CONF_PROTOCOL_VERSION]
 
-            # Test connection at the new IP
+            # Test connection at the new IP, using the stored control type.
             status = None
             device = None
+            control_type = config.get(CONF_CONTROL_TYPE) or 0
             try:
                 device, status = await self.hass.async_add_executor_job(
-                    self._test_connection, dev_id, new_ip, local_key, float(protocol_version))
+                    self._test_connection, dev_id, new_ip, local_key, protocol_version, control_type)
             except Exception as e:
                 _LOGGER.error("Connection test error at %s: %s", new_ip, e, exc_info=True)
                 errors["base"] = self._classify_test_failure(None, e) or "cannot_connect"
 
             if "base" not in errors:
-                classified = self._classify_test_failure(status, None)
+                classified = self._probe_failure(status, None, protocol_version, device, control_type)
                 if classified is not None:
                     errors["base"] = classified
 

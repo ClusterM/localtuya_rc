@@ -137,6 +137,13 @@ def remote_module(monkeypatch):
         rc_auto_encode=lambda value: value,
         rc_auto_decode=lambda value, **_kwargs: value,
     )
+    status_spec = importlib.util.spec_from_file_location(
+        f"{PACKAGE_NAME}.status",
+        ROOT / "custom_components" / "localtuya_rc" / "status.py",
+    )
+    status_module = importlib.util.module_from_spec(status_spec)
+    monkeypatch.setitem(sys.modules, status_spec.name, status_module)
+    status_spec.loader.exec_module(status_module)
 
     spec = importlib.util.spec_from_file_location(
         f"{PACKAGE_NAME}.remote", REMOTE_PATH

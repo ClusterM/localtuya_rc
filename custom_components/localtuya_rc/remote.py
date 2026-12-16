@@ -132,6 +132,7 @@ class TuyaRC(RemoteEntity):
         self._storage = None
         self._codes = {}
         self._available = False
+        self._unavailable_logged = False
         self._dps = {}
 
         self._device = None
@@ -420,6 +421,30 @@ class TuyaRC(RemoteEntity):
         """Turn the device off."""
         raise HomeAssistantError("Turning off is not supported for this device.")
 
+    def _err900_means_reachable(self, status):
+        """Return True when a protocol 3.5 hub's ERR 900 is a live connection."""
+        if not isinstance(status, dict):
+            return False
+        if str(status.get("Err", "")).strip() not in (str(ERR_JSON), "900"):
+            return False
+        try:
+            version = float(self._protocol_version)
+        except (TypeError, ValueError):
+            return False
+        return (
+            version >= 3.5
+            and self._device is not None
+            and self._device.control_type in (1, 2)
+        )
+
+    def _log_unavailable(self, message, *args, **kwargs):
+        """Log the start of an outage as an error; later polls of the same outage only at debug level."""
+        if self._unavailable_logged:
+            _LOGGER.debug(message, *args)
+        else:
+            _LOGGER.error(message, *args, **kwargs)
+            self._unavailable_logged = True
+
     def _update_availibility(self):
         if not self._lock.acquire(blocking=False):
             _LOGGER.debug("Skipping availability update for busy device %s", self._dev_id)
@@ -454,20 +479,42 @@ class TuyaRC(RemoteEntity):
                 )
                 self._device.study_end()
                 status = self._device.status()
-            _LOGGER.debug(f"Device status: {status}")
-            if dp_query_unsupported(status):
-                # Hubs without DP_QUERY never return a DPS dict, but the
-                # decrypted reply proves they are online with the right key.
-                self._available = True
-            else:
-                self._available = bool(status) and "Error" not in status
-                if self._available and isinstance(status, dict):
-                    self._dps.update(status.get("dps") or {})
+            # Hubs without DP_QUERY (IRC01_T1 and the same family) keep
+            # answering "json obj data unvalid" after the wake probe. The
+            # decrypted frame means they are online; do not mark them
+            # unavailable and do not store the error dict as datapoints.
+            # From @ohle90, issue #46.
+            # A protocol 3.5 ERR 900 with a known control type is the same
+            # idea for hubs whose payload text differs. Based on @dredwater,
+            # issue #24.
+            if (
+                dp_query_unsupported(status)
+                and self._device
+                and self._device.control_type in (1, 2)
+            ) or self._err900_means_reachable(status):
+                _LOGGER.debug(
+                    "Treating protocol %s status Err=900 as reachable; control_type=%s was accepted.",
+                    self._protocol_version,
+                    self._device.control_type if self._device else None,
+                )
+                status = None
+            _LOGGER.debug("Device status: %s", status)
+            # None means the device acknowledged the request with an empty
+            # packet: it is reachable but has no datapoints to report. Some IR
+            # blasters expose none at all, yet send_button() works on the same
+            # connection. An unreachable or misconfigured device does not give
+            # None; tinytuya returns an error dict for it (901, 902, 904, 905,
+            # 914), which still marks the device unavailable.
+            self._available = status is None or (bool(status) and "Error" not in status)
+            if self._available and isinstance(status, dict):
+                self._dps.update(status.get("dps") or {})
             if not self._available:
-                _LOGGER.error("Device is not available, status: %s", status)
+                self._log_unavailable("Device %s is not available, status: %s", self._dev_id, status)
         except Exception as e:
             self._available = False
-            _LOGGER.error("Failed to update device, exception %s: %s", type(e), e, exc_info=True)
+            self._log_unavailable(
+                "Failed to update device %s, exception %s: %s", self._dev_id, type(e), e, exc_info=True
+            )
         # If status succeeded but tinytuya could not detect the control_type
         # (e.g. device was offline at the time of construction), force a
         # full re-init on the next poll so detection is retried with a now
@@ -490,6 +537,9 @@ class TuyaRC(RemoteEntity):
             self._persist_has_temp_humidity_sensor()
         if not self._available:
             self._deinit()
+        elif self._unavailable_logged:
+            _LOGGER.info("Device %s is available again", self._dev_id)
+            self._unavailable_logged = False
         _LOGGER.debug("Device %s is available: %s", self._dev_id, self._available)
 
     async def async_update(self):
