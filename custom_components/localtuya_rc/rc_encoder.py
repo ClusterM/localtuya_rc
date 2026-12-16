@@ -578,7 +578,8 @@ AC_GAP_0 = 560
 AC_GAP_1 = 1690
 
 def air_conditioner_decode(values):
-    if len(values) < 100:
+    # 99 elements per half: a frame may end on its closing pulse
+    if len(values) < 99:
         raise ValueError("Invalid AC data: too short")
     def ac_decode_half(values):
         data = pulse.distance_decode(values, AC_LEADING_PULSE, AC_LEADING_GAP, AC_PULSE, AC_GAP_0, AC_GAP_1, 48)
@@ -590,7 +591,7 @@ def air_conditioner_decode(values):
     addr, cmd = ac_decode_half(values[:100])
     double = 0
     closing = NEC_GAP_0
-    if len(values) >= 200:
+    if len(values) >= 199:
         # closing gap is known to be either AC_LEADING_GAP or NEC_GAP_0
         if pulse.in_range(values[99], AC_LEADING_GAP):
             closing = AC_LEADING_GAP
@@ -1126,15 +1127,67 @@ RC_CONVERTERS = {
     "ac": (air_conditioner_encode, air_conditioner_decode),
 }
 
+# Share of the captured pulse time that a decoded code may leave out, e.g. a
+# short trailing glitch. A longer leftover must be a repeat of the decoded
+# frame; otherwise it carries data that the decoded code would lose.
+MAX_UNDECODED_PERCENT = 20
+
+def _pulse_time(values):
+    # Gaps are skipped: the silence between repeated frames varies between
+    # remotes and captures, while the data is carried by the pulses.
+    return sum(values[0::2])
+
+def _encode_keeping_toggle(s):
+    global global_toggle
+    saved = global_toggle
+    try:
+        return rc_auto_encode(s)
+    finally:
+        global_toggle = saved
+
+def _decode_whole_signal(name, decoder, values):
+    """
+    Decode values with a single decoder, rejecting results that do not reproduce the whole capture.
+
+    Decoders only check that the signal is long enough for their frame, so a long
+    air conditioner frame can start like NEC42 and decode as one with most of its
+    bits dropped. Re-encode the result and require the leftover to be either short
+    or another copy of the same frame.
+
+    Raises:
+        ValueError: If the decoder does not recognize the signal, or the decoded code
+                    would drop part of it.
+    """
+    decoded = decoder(values)
+    frame = _encode_keeping_toggle(f"{name}:{decoded}")
+    if _pulse_time(values) <= _pulse_time(frame) * (1 + MAX_UNDECODED_PERCENT / 100):
+        return decoded
+    # Manchester frames change length with the toggle bit, so the next frame
+    # may start a few elements away from the end of the re-encoded one. Frames
+    # start with a pulse, which is always at an even index. The rest may decode
+    # to a shorter form (e.g. "ac" without double=1), so compare the pulses.
+    for start in range(len(frame) - 3, len(frame) + 4):
+        if start % 2:
+            continue
+        try:
+            rest = _decode_whole_signal(name, decoder, values[start:])
+            rest_frame = _encode_keeping_toggle(f"{name}:{rest}")
+        except (ValueError, IndexError):
+            continue
+        if frame[:len(rest_frame)] == rest_frame:
+            return decoded
+    raise ValueError(f"{name}: the decoded code does not cover the whole signal")
+
 def rc_auto_decode(values, force_raw=False):
     """
     Attempt to decode a list of pulse and gap durations using various decoders.
 
     This function iterates through a collection of decoders defined in RC_CONVERTERS.
     It tries to decode the provided values using each decoder until one succeeds.
-    If a decoder successfully decodes the values, it returns a string in the format
-    "decoder_name:decoded_value". If none of the decoders succeed, it returns the raw
-    data as a comma-separated string prefixed with "raw:".
+    A decoder succeeds only if its code reproduces the whole signal (repeats of the
+    same frame aside). If a decoder successfully decodes the values, it returns a
+    string in the format "decoder_name:decoded_value". If none of the decoders
+    succeed, it returns the raw data as a comma-separated string prefixed with "raw:".
 
     Args:
         values (list of int): A list of integers representing the pulse and gap durations.
@@ -1146,7 +1199,7 @@ def rc_auto_decode(values, force_raw=False):
     if not force_raw:
         for name, (_, decoder) in RC_CONVERTERS.items():
             try:
-                return f"{name}:{decoder(values)}"
+                return f"{name}:{_decode_whole_signal(name, decoder, values)}"
             except ValueError:
                 pass
     # Return raw data otherwise
