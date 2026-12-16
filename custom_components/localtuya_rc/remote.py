@@ -420,6 +420,22 @@ class TuyaRC(RemoteEntity):
         """Turn the device off."""
         raise HomeAssistantError("Turning off is not supported for this device.")
 
+    def _err900_means_reachable(self, status):
+        """Return True when a protocol 3.5 hub's ERR 900 is a live connection."""
+        if not isinstance(status, dict):
+            return False
+        if str(status.get("Err", "")).strip() not in (str(ERR_JSON), "900"):
+            return False
+        try:
+            version = float(self._protocol_version)
+        except (TypeError, ValueError):
+            return False
+        return (
+            version >= 3.5
+            and self._device is not None
+            and self._device.control_type in (1, 2)
+        )
+
     def _log_unavailable(self, message, *args, **kwargs):
         """Log the start of an outage as an error; later polls of the same outage only at debug level."""
         if self._unavailable_logged:
@@ -462,7 +478,20 @@ class TuyaRC(RemoteEntity):
                 )
                 self._device.study_end()
                 status = self._device.status()
-            _LOGGER.debug(f"Device status: {status}")
+            # Protocol 3.5 Smart IR hubs keep returning ERR 900 after the wake
+            # probe: the handshake is valid, they just have no datapoint JSON.
+            # Marking that unavailable blocks every service call. Older
+            # protocols still require a clean status or an empty packet.
+            # Based on the setup fix by @dredwater
+            # (https://github.com/dredwater/localtuya_rc), issue #24.
+            if self._err900_means_reachable(status):
+                _LOGGER.debug(
+                    "Treating protocol %s status Err=900 as reachable; control_type=%s was accepted.",
+                    self._protocol_version,
+                    self._device.control_type,
+                )
+                status = None
+            _LOGGER.debug("Device status: %s", status)
             # None means the device acknowledged the request with an empty
             # packet: it is reachable but has no datapoints to report. Some IR
             # blasters expose none at all, yet send_button() works on the same

@@ -139,7 +139,13 @@ def _status_error(code):
     return {"Error": "Device error", "Err": code, "Payload": None}
 
 
-def _make_remote(remote_module, statuses, control_type=1, study_end_error=None):
+def _make_remote(
+    remote_module,
+    statuses,
+    control_type=1,
+    study_end_error=None,
+    protocol_version="3.3",
+):
     class Device:
         instance = None
 
@@ -169,7 +175,7 @@ def _make_remote(remote_module, statuses, control_type=1, study_end_error=None):
         "device-id",
         "127.0.0.1",
         "local-key",
-        "3.3",
+        protocol_version,
         control_type=control_type,
     ), Device
 
@@ -242,6 +248,45 @@ def test_device_without_datapoints_stays_available_after_wake_retry(
     assert device_class.instance.status_calls == 2
     assert device_class.instance.study_end_calls == 1
     assert device_class.instance.closed is False
+
+
+def test_protocol_35_err900_stays_available_after_wake(remote_module):
+    """A 3.5 Smart IR hub that only answers ERR 900 is still reachable.
+
+    These hubs finish the handshake and accept a control type, then return
+    tinytuya ERR 900 because they have no datapoint JSON. Home Assistant
+    skips service calls for an unavailable entity, so treating that reply as
+    offline made the remote impossible to use. See issue #24.
+    """
+
+    remote, device_class = _make_remote(
+        remote_module,
+        [_status_error("900"), _status_error(900)],
+        control_type=2,
+        protocol_version="3.5",
+    )
+    remote._update_availibility_locked()
+
+    assert remote.available is True
+    assert device_class.instance.status_calls == 2
+    assert device_class.instance.study_end_calls == 1
+    assert device_class.instance.closed is False
+
+
+def test_protocol_35_err900_without_control_type_stays_unavailable(remote_module):
+    """ERR 900 does not hide a failed control-type detection."""
+
+    remote, device_class = _make_remote(
+        remote_module,
+        [_status_error("900")],
+        control_type=0,
+        protocol_version=3.5,
+    )
+    remote._update_availibility_locked()
+
+    assert remote.available is False
+    assert device_class.instance.study_end_calls == 0
+    assert device_class.instance.closed is True
 
 
 def test_device_without_datapoints_needs_a_detected_control_type(remote_module):
