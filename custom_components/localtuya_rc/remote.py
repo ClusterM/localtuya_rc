@@ -1,4 +1,5 @@
 """Support for Tuya IR Remote Control."""
+import json
 import logging
 import asyncio
 import struct
@@ -67,6 +68,11 @@ _LOGGER = logging.getLogger(__name__)
 # Serialize Home Assistant polls and actions before executor work; the instance
 # lock protects TinyTuya I/O.
 PARALLEL_UPDATES = 1
+
+
+def _yaml_quote(value):
+    """Quote a name for a YAML example, so that e.g. "off" is not read as False."""
+    return json.dumps(str(value), ensure_ascii=False)
 
 
 async def async_setup_entry(hass, entry, async_add_entities, discovery_info=None):
@@ -667,7 +673,7 @@ class TuyaRC(RemoteEntity):
                 msg = f'Successfully learned command "<b>{command}</b>" for device "<b>{device}</b>", code:\r\n<pre>{decoded}</pre>' + \
                     (f"Raw code:<pre>{decoded_raw}</pre>" if not decoded.startswith("raw:") else "") + \
                     "\n\nNow you can use this device identifier and command name in your automations and scripts with the 'remote.send_command' service. Example:" + \
-                    f'<pre>service: remote.send_command\ntarget:\n  entity_id: {self.entity_id}\ndata:\n  device: {device}\n  command: {command}</pre>' + \
+                    f'<pre>service: remote.send_command\ntarget:\n  entity_id: {self.entity_id}\ndata:\n  device: {_yaml_quote(device)}\n  command: {_yaml_quote(command)}</pre>' + \
                     "\n\nOr you can use the button code directly in your automations and scripts with the 'remote.send_command' service. Example:" + \
                     direct_code_example + \
                     (f"\n\n{direct_code_example_raw}" if not decoded.startswith("raw:") else "")
