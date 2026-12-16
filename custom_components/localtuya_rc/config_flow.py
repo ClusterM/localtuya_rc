@@ -65,9 +65,30 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         status = cloud.getconnectstatus()
         return cloud, status
 
+    @staticmethod
+    def _cloud_error_message(cloud, devices):
+        """Return the error reported by the Tuya cloud for getdevices(), or None.
+
+        When the API call fails (e.g. the IoT Core subscription has expired),
+        tinytuya returns an empty device list and leaves Tuya's answer only
+        in getdevices_raw.
+        """
+        if isinstance(devices, dict) and "Error" in devices:
+            return str(devices.get("Payload") or devices["Error"])
+        raw = getattr(cloud, "getdevices_raw", None)
+        if not isinstance(raw, dict):
+            return None
+        if "Error" in raw:
+            return str(raw.get("Payload") or raw["Error"])
+        if raw.get("success") is False:
+            msg = raw.get("msg") or "Unknown error"
+            return f"{msg} (code {raw['code']})" if raw.get("code") else str(msg)
+        return None
+
     async def async_step_cloud(self, user_input=None):
         """Handle the API step, enter credentials."""
         errors = {}
+        cloud_message = None
         if user_input is not None:
             try:
                 self.config[CONF_REGION] = user_input[CONF_REGION]
@@ -80,7 +101,11 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "cloud_unauthorized"
                 else:
                     devices = await self.hass.async_add_executor_job(cloud.getdevices)
-                    if not devices:
+                    cloud_message = self._cloud_error_message(cloud, devices)
+                    if cloud_message:
+                        _LOGGER.error("Tuya cloud returned an error for the device list: %s", cloud_message)
+                        errors["base"] = "cloud_api_error"
+                    elif not devices:
                         errors["base"] = "cloud_no_devices"
                     else:
                         self.cloud_devices = devices
@@ -99,7 +124,8 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="cloud",
             errors=errors,
-            data_schema=schema
+            data_schema=schema,
+            description_placeholders={"cloud_message": cloud_message or ""},
         )
 
     async def async_step_ip_method(self, user_input=None, errors=None):

@@ -18,6 +18,7 @@
             "cloud_error": "Error while connecting to the Tuya cloud. Please check your configuration.",
             "cloud_unauthorized": "Unauthorized to access the Tuya cloud. Please check your configuration: API key and API secret.",
             "cloud_no_devices": "No Tuya devices found in the cloud. Please check your configuration, make sure that you linked the correct account and selected the correct region.",
+            "cloud_api_error": "The Tuya cloud returned an error: {cloud_message}. If it is about permissions or an expired subscription, extend the \"IoT Core\" service on the Tuya IoT platform (see the README).",
             "unknown": "Unknown error, please check logs."
         },
         "step": {

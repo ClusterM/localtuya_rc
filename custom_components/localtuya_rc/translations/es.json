@@ -18,6 +18,7 @@
             "cloud_error": "Error al conectar con la nube de Tuya. Verifique su configuración.",
             "cloud_unauthorized": "Sin autorización para acceder a la nube de Tuya. Verifique su configuración: clave API y secreto API.",
             "cloud_no_devices": "No se encontraron dispositivos Tuya en la nube. Verifique su configuración: asegúrese de haber vinculado la cuenta correcta y seleccionado la región correcta.",
+            "cloud_api_error": "La nube de Tuya devolvió un error: {cloud_message}. Si se trata de permisos o de una suscripción caducada, prolongue el servicio \"IoT Core\" en la plataforma Tuya IoT (consulte el README).",
             "unknown": "Error desconocido, por favor revise los registros."
         },
         "step": {

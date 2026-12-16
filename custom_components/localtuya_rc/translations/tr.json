@@ -18,6 +18,7 @@
             "cloud_error": "Tuya cloud'a bağlanırken hata oluştu. Yapılandırmanızı kontrol edin.",
             "cloud_unauthorized": "Tuya cloud'a erişim yetkisi yok. Yapılandırmanızı kontrol edin: API anahtarı ve API secret.",
             "cloud_no_devices": "Cloud'da Tuya cihazı bulunamadı. Yapılandırmanızı kontrol edin: doğru hesabı bağladığınızdan ve doğru bölgeyi seçtiğinizden emin olun.",
+            "cloud_api_error": "Tuya cloud bir hata döndürdü: {cloud_message}. Hata izinlerle veya süresi dolmuş bir abonelikle ilgiliyse, Tuya IoT platformunda \"IoT Core\" hizmetini uzatın (README'ye bakın).",
             "unknown": "Bilinmeyen hata, lütfen günlükleri kontrol edin."
         },
         "step": {

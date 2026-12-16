@@ -18,6 +18,7 @@
             "cloud_error": "连接 Tuya 云时出错。请检查您的配置。",
             "cloud_unauthorized": "无权访问 Tuya 云。请检查您的配置：API key 和 API secret。",
             "cloud_no_devices": "在云端未找到 Tuya 设备。请检查您的配置，确认绑定了正确的账号并选择了正确的区域。",
+            "cloud_api_error": "Tuya 云返回错误：{cloud_message}。如果与权限或订阅过期有关，请在 Tuya IoT 平台上延长“IoT Core”服务（参见 README）。",
             "unknown": "未知错误，请查看日志。"
         },
         "step": {

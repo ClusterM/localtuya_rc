@@ -18,6 +18,7 @@
             "cloud_error": "Lỗi khi kết nối tới Tuya cloud. Vui lòng kiểm tra cấu hình.",
             "cloud_unauthorized": "Không có quyền truy cập Tuya cloud. Vui lòng kiểm tra API key và API secret.",
             "cloud_no_devices": "Không tìm thấy thiết bị Tuya trong cloud. Vui lòng kiểm tra cấu hình, đảm bảo bạn đã liên kết đúng tài khoản và chọn đúng khu vực.",
+            "cloud_api_error": "Tuya cloud trả về lỗi: {cloud_message}. Nếu lỗi liên quan đến quyền truy cập hoặc gói đăng ký đã hết hạn, hãy gia hạn dịch vụ \"IoT Core\" trên nền tảng Tuya IoT (xem README).",
             "unknown": "Lỗi không xác định, vui lòng kiểm tra nhật ký."
         },
         "step": {

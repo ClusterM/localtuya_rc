@@ -213,6 +213,58 @@ def _form_flow():
     return flow
 
 
+def _submit_cloud_step(monkeypatch, devices, raw):
+    class FakeCloud:
+        def __init__(self, *_args):
+            self.getdevices_raw = None
+
+        def getconnectstatus(self):
+            return {"Error": "Missing DeviceID Parameter", "Err": "912", "Payload": None}
+
+        def getdevices(self):
+            self.getdevices_raw = raw
+            return devices
+
+    monkeypatch.setattr(CONFIG_FLOW, "Cloud", FakeCloud)
+    return asyncio.run(_form_flow().async_step_cloud({
+        CONFIG_FLOW.CONF_REGION: "eu",
+        CONFIG_FLOW.CONF_CLIENT_ID: "client-id",
+        CONFIG_FLOW.CONF_CLIENT_SECRET: "client-secret",
+    }))
+
+
+def test_cloud_step_shows_the_error_returned_by_tuya(monkeypatch):
+    """Issue #25: an expired IoT Core subscription looked like an empty account."""
+    form = _submit_cloud_step(monkeypatch, [], {
+        "result": [],
+        "success": False,
+        "code": 28841002,
+        "msg": "No permissions. Your subscription to cloud development plan has expired.",
+    })
+
+    assert form["errors"] == {"base": "cloud_api_error"}
+    assert form["description_placeholders"] == {
+        "cloud_message": "No permissions. Your subscription to cloud development plan has expired. (code 28841002)",
+    }
+
+
+def test_cloud_step_shows_a_tinytuya_error(monkeypatch):
+    form = _submit_cloud_step(
+        monkeypatch,
+        {"Error": "Error Response from Tuya Cloud", "Err": "913", "Payload": "Unable to get device list"},
+        None,
+    )
+
+    assert form["errors"] == {"base": "cloud_api_error"}
+    assert form["description_placeholders"] == {"cloud_message": "Unable to get device list"}
+
+
+def test_cloud_step_without_devices_still_reports_an_empty_account(monkeypatch):
+    form = _submit_cloud_step(monkeypatch, [], {"result": [], "success": True})
+
+    assert form["errors"] == {"base": "cloud_no_devices"}
+
+
 def test_failed_config_step_does_not_leak_errors_into_a_new_flow():
     """Issue #45: a mutable `errors={}` default kept the last error."""
 

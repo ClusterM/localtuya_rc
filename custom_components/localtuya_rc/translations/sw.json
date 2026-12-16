@@ -18,6 +18,7 @@
             "cloud_error": "Hitilafu wakati wa kuunganisha kwenye Tuya cloud. Tafadhali angalia usanidi wako.",
             "cloud_unauthorized": "Huna idhini ya kufikia Tuya cloud. Tafadhali angalia usanidi wako: API key na API secret.",
             "cloud_no_devices": "Hakuna vifaa vya Tuya vilivyopatikana kwenye cloud. Tafadhali angalia usanidi wako: hakikisha umeunganisha akaunti sahihi na umechagua eneo sahihi.",
+            "cloud_api_error": "Tuya cloud imerudisha hitilafu: {cloud_message}. Ikiwa inahusu ruhusa au usajili ulioisha muda, ongeza muda wa huduma ya \"IoT Core\" kwenye jukwaa la Tuya IoT (angalia README).",
             "unknown": "Hitilafu isiyojulikana, tafadhali angalia kumbukumbu (logs)."
         },
         "step": {

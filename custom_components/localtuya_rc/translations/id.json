@@ -18,6 +18,7 @@
             "cloud_error": "Kesalahan saat menyambung ke Tuya cloud. Periksa konfigurasi Anda.",
             "cloud_unauthorized": "Tidak diizinkan mengakses Tuya cloud. Periksa konfigurasi Anda: API key dan API secret.",
             "cloud_no_devices": "Tidak ada perangkat Tuya di cloud. Periksa konfigurasi Anda; pastikan akun yang ditautkan benar dan wilayah yang dipilih tepat.",
+            "cloud_api_error": "Tuya cloud mengembalikan kesalahan: {cloud_message}. Jika terkait izin atau langganan yang kedaluwarsa, perpanjang layanan \"IoT Core\" di platform Tuya IoT (lihat README).",
             "unknown": "Kesalahan tidak diketahui, silakan periksa log."
         },
         "step": {
