@@ -1,5 +1,6 @@
 """Setup probes for protocol 3.5 Smart IR hubs that answer ERR 900."""
 
+import asyncio
 import importlib.util
 import sys
 import types
@@ -200,3 +201,42 @@ def test_err900_without_a_control_type_is_still_a_failure():
     status = {"Error": "Invalid JSON", "Err": 900, "Payload": None}
 
     assert flow._probe_failure(status, None, 3.5, FakeDevice()) == "bad_response_format"
+
+
+def _form_flow():
+    async def run_in_executor(func, *args):
+        return func(*args)
+
+    flow = CONFIG_FLOW.LocalTuyaIRConfigFlow()
+    flow.hass = types.SimpleNamespace(async_add_executor_job=run_in_executor)
+    flow.async_show_form = lambda **kwargs: kwargs
+    return flow
+
+
+def test_failed_config_step_does_not_leak_errors_into_a_new_flow():
+    """Issue #45: a mutable `errors={}` default kept the last error."""
+
+    class FakeDevice:
+        def __init__(self, **kwargs):
+            self.control_type = kwargs.get("control_type", 0)
+
+        def status(self):
+            return {"Error": "Check device key or version", "Err": "914", "Payload": None}
+
+    CONFIG_FLOW.Contrib.IRRemoteControlDevice = FakeDevice
+    failed = asyncio.run(_form_flow().async_step_config({
+        CONFIG_FLOW.CONF_NAME: "IR",
+        CONFIG_FLOW.CONF_HOST: "192.0.2.10",
+        CONFIG_FLOW.CONF_DEVICE_ID: "device-id",
+        CONFIG_FLOW.CONF_LOCAL_KEY: "wrong-key",
+        CONFIG_FLOW.CONF_PERSISTENT_CONNECTION: False,
+        CONFIG_FLOW.CONF_PROTOCOL_VERSION: "3.3",
+        CONFIG_FLOW.CONF_CONTROL_TYPE: "1",
+    }))
+    assert failed["errors"] == {"base": "bad_key_or_version"}
+
+    fresh = _form_flow()
+    assert asyncio.run(fresh.async_step_config())["errors"] == {}
+    assert asyncio.run(fresh.async_step_pre_scan())["errors"] == {}
+    fresh.cloud_devices = []
+    assert asyncio.run(fresh.async_step_ask_ip())["errors"] == {}

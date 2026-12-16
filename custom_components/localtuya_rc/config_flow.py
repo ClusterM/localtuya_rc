@@ -102,7 +102,7 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_schema=schema
         )
 
-    async def async_step_ip_method(self, user_input=None, errors={}):
+    async def async_step_ip_method(self, user_input=None, errors=None):
         """Ask user to scan for devices or enter the IP manually."""
         if self.cloud:
             return self.async_show_menu(
@@ -113,8 +113,9 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 step_id="ip_method",
                 menu_options=["pre_scan", "config"])
         
-    async def async_step_ask_ip(self, user_input=None, errors={}):
+    async def async_step_ask_ip(self, user_input=None, errors=None):
         """Ask user to enter the IP manually."""
+        errors = {} if errors is None else errors
         if user_input is not None:
             self.config[CONF_HOST] = user_input[CONF_HOST]
             id = user_input[CONF_DEVICE_ID].split(' ')[-1][1:-1]
@@ -137,8 +138,9 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_schema=schema
         )
 
-    async def async_step_pre_scan(self, user_input=None, errors={}):
+    async def async_step_pre_scan(self, user_input=None, errors=None):
         """Just show a message to the user."""
+        errors = {} if errors is None else errors
         if user_input is not None:
             return await self.async_step_scan()
         return self.async_show_form(
@@ -336,8 +338,9 @@ class LocalTuyaIRConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return "cannot_connect"
         return None
 
-    async def async_step_config(self, user_input=None, errors={}):
+    async def async_step_config(self, user_input=None, errors=None):
         """Last config step"""
+        errors = {} if errors is None else errors
         if user_input is not None:
             self.config[CONF_NAME] = user_input[CONF_NAME]
             self.config[CONF_HOST] = user_input[CONF_HOST]
