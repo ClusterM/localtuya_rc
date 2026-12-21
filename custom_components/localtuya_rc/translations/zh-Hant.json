@@ -1,0 +1,115 @@
+{
+    "title": "LocalTuyaIR 遙控器",
+    "config": {
+        "abort": {
+            "already_configured": "錯誤：此裝置的整合已經設定過了。",
+            "unknown": "未知錯誤，請檢查記錄。",
+            "reconfigure_successful": "裝置已成功重新設定。"
+        },
+        "error": {
+            "cannot_connect": "無法連線至裝置。請確認位址、裝置 ID、本機金鑰與通訊協定版本是否正確。",
+            "cannot_connect_offline": "無法連線至裝置。請確認裝置已上線、已連上 Wi-Fi，並與 Home Assistant 位於同一子網路。部分 Tuya 裝置綁定雲端後會封鎖 6668 連接埠——請嘗試拔除裝置電源後再重新接上。",
+            "cannot_connect_timeout": "連線至裝置逾時。請確認 IP 位址正確，且沒有防火牆封鎖 TCP 6668 連接埠。",
+            "bad_key_or_version": "本機金鑰或通訊協定版本不正確。請在 Tuya IoT 平台上重新確認本機金鑰；通訊協定版本通常為 3.3、3.4 或 3.5。",
+            "protocol_mismatch": "裝置傳回了非預期的資料。所選的通訊協定版本與裝置不符——請改用其他版本（3.3、3.4 或 3.5），或維持「Auto」。",
+            "bad_response_format": "裝置傳回的回應無法解析（JSON 無效）。這最常發生在使用 3.5 通訊協定搭配舊版 tinytuya 時——請確認 tinytuya 已更新（1.18.0 或以上版本）。",
+            "no_control_type": "無法自動偵測控制類型。請在下方手動設定：使用 DPS 201/202 的舊款裝置選「1」，使用 DPS 1-13 的新款裝置選「2」。若兩者皆無效，可能不支援此裝置。",
+            "tuya_not_found": "找不到 Tuya 裝置。請確認裝置已上線並連接至同一網路，然後再試一次。",
+            "cloud_error": "連線至 Tuya 雲端時發生錯誤。請檢查您的設定。",
+            "cloud_unauthorized": "未獲授權存取 Tuya 雲端。請檢查您的設定：用戶端 ID 與用戶端密鑰。",
+            "cloud_no_devices": "在雲端找不到 Tuya 裝置。請檢查您的設定，確認已連結正確的帳號並選擇正確的區域。",
+            "cloud_api_error": "Tuya 雲端傳回錯誤：{cloud_message}。若錯誤與權限或訂閱到期有關，請在 Tuya IoT 平台上延長「IoT Core」服務（請參閱 README）。",
+            "unknown": "未知錯誤，請檢查記錄。"
+        },
+        "step": {
+            "method": {
+                "title": "LocalTuyaIR 遙控器",
+                "description": "此整合可讓您在 Home Assistant 中以本機方式使用 Tuya 萬用遙控器裝置，無需透過 Tuya 雲端。\n\n若要存取您的 Tuya 遙控器裝置，需要知道它的本機加密金鑰。這個步驟可能有點棘手，詳細資訊請參閱說明文件。\n\n請選擇要用來設定 Tuya 遙控器裝置的方式。",
+                "menu_options": {
+                    "cloud": "透過 Tuya Cloud API 取得本機金鑰",
+                    "ip_method": "手動輸入本機金鑰"
+                }
+            },
+            "cloud": {
+                "title": "Tuya Cloud API",
+                "description": "為了取得本機金鑰，需要連線至 Tuya 雲端。請輸入您的 Tuya Cloud API 用戶端 ID 與用戶端密鑰。詳細資訊請參閱說明文件。",
+                "data": {
+                    "region": "區域",
+                    "client_id": "用戶端 ID",
+                    "client_secret": "用戶端密鑰"
+                }
+            },
+            "ip_method": {
+                "title": "如何取得裝置 IP 位址",
+                "description": "若要取得裝置 IP 位址，您可以掃描區域網路，或手動輸入。",
+                "menu_options": {
+                    "pre_scan": "掃描區域網路（建議）",
+                    "ask_ip": "手動輸入 IP 位址",
+                    "config": "手動輸入 IP 位址"
+                }
+            },
+            "ask_ip": {
+                "title": "輸入裝置 IP 位址",
+                "description": "請輸入 Tuya 遙控器裝置的 IP 位址，並從 Tuya 雲端選擇對應的裝置。",
+                "data": {
+                    "host": "裝置 IP 位址",
+                    "device_id": "裝置名稱"
+                }
+            },
+            "pre_scan": {
+                "title": "網路掃描",
+                "description": "接下來要在網路上尋找您的裝置，最多可能需要 30 秒。"
+            },
+            "scan": {
+                "title": "選擇裝置",
+                "description": "請選擇 Tuya 遙控器裝置的 IP 位址。",
+                "data": {
+                    "host": "裝置 IP 位址"
+                }
+            },
+            "config": {
+                "title": "設定 Tuya 遙控器裝置",
+                "description": "請輸入 Tuya 遙控器裝置的 IP 位址、裝置 ID 與本機金鑰。",
+                "data": {
+                    "name": "裝置名稱",
+                    "host": "主機",
+                    "device_id": "裝置 ID",
+                    "local_key": "本機金鑰",
+                    "protocol_version": "通訊協定版本（通常為 3.3 或 3.4）",
+                    "control_type": "控制類型（「Auto」會嘗試自動偵測；使用 DPS 201/202 的舊款裝置選「1」；使用 DPS 1-13 的新款裝置選「2」）",
+                    "persistent_connection": "持續連線（速度較快，但可能不穩定）"
+                }
+            },
+            "reconfigure": {
+                "title": "更新裝置連線",
+                "description": "裝置的 IP 位址可能已變更。請選擇更新方式。",
+                "menu_options": {
+                    "reconfigure_scan": "在網路上掃描裝置",
+                    "reconfigure_manual": "手動輸入新的 IP 位址"
+                }
+            },
+            "reconfigure_scan": {
+                "title": "網路掃描",
+                "description": "正在網路上掃描裝置。若找不到裝置，請確認裝置已上線並連接至同一網路，然後按下「傳送」重試。"
+            },
+            "reconfigure_manual": {
+                "title": "輸入新的 IP 位址",
+                "description": "請輸入裝置的新 IP 位址。儲存前會先測試連線。",
+                "data": {
+                    "host": "裝置 IP 位址"
+                }
+            }
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "title": "設定 Tuya 遙控器裝置",
+                "data": {
+                    "persistent_connection": "持續連線（速度較快，但可能不穩定）",
+                    "control_type": "控制類型（「Auto」會嘗試自動偵測；使用 DPS 201/202 的舊款裝置選「1」；使用 DPS 1-13 的新款裝置選「2」）"
+                }
+            }
+        }
+    }
+}
