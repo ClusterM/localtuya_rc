@@ -246,6 +246,8 @@ Sony devices require the same SIRC frame to be repeated several times in a row (
 
 - **ac**: Some air conditioners use this protocol (at least Gorenie and MDV). Usually 16-bit command contains 4-bit mode, 4-bit fan speed, 4-bit temperature and some other bits. Requires `addr` and `cmd`. `double` (repeat signal two times) and `closing` (add closing signal) parameters are optional.
 
+- **gree**: Gree AC protocol, also used by Kelvinator and other Gree-made air conditioners. A message consists of one or more 8-byte blocks, passed as `b1`, `b2` and so on, in the order they are sent. Example: `gree:b1=0x09084050022000D0`. The checksum (the first hex digit of the last byte) is recalculated on sending, so you don't need to update it when you edit a code by hand.
+
 - **midea**: Midea-family AC protocol (48-bit). Used by Midea-OEM rebranders such as Pioneer System, Comfee, Kaysun, Trotec, Lennox, EAS Electric, MDV, and many no-name Chinese splits. State frames use vendor marker `0xB2` and contain two payload bytes `a` (mode/fan/power) and `b` (temperature/mode), plus inverse copies of all three; some toggle/special button commands use vendor marker `0xB5` instead. The `auto-decode` step picks `midea` over `ac` whenever the vendor byte equals `0xB2` or `0xB5`.
 
   **Three parameter forms** are supported (mutually exclusive):

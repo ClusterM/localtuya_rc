@@ -1108,6 +1108,98 @@ def midea_encode(a=None, b=None, pa=None, pb=None,
     return cmd_packet + [MIDEA_INTER_GAP] + cmd_packet
 
 
+# Gree AC protocol, also used by Kelvinator and other Gree-made units.
+#
+# A message is one or more 8-byte blocks, LSB first on the wire:
+#     header, bytes 0-3, footer bits 0b010, ~20 ms gap, bytes 4-7
+# Blocks are separated by a ~40 ms gap, and each one starts with a header.
+# The high nibble of byte 7 is the checksum of the block.
+#
+# Remotes send one block (Gree YAW1F), two (Kelvinator) or three (issue #11).
+# The blocks carry different data, so all of them are kept.
+#
+# References:
+#     - IRremoteESP8266 ir_Gree.cpp / ir_Kelvinator.cpp
+#     - Captures from https://github.com/ClusterM/localtuya_rc/issues/11
+GREE_LEADING_PULSE = 9000
+GREE_LEADING_GAP = 4500
+GREE_PULSE = 620
+GREE_GAP_0 = 540
+GREE_GAP_1 = 1600
+GREE_HALF_GAP = 20000   # between bytes 0-3 and bytes 4-7 of a block
+GREE_BLOCK_GAP = 40000  # between blocks
+GREE_FOOTER = 0b010
+GREE_MAX_ERROR_PERCENT = 35
+GREE_HEAD_LEN = 73      # header + 35 bits + closing pulse
+GREE_BLOCK_LEN = 139    # head + gap + 32 bits + closing pulse
+GREE_MAX_BLOCKS = 8
+
+def _gree_checksum(block):
+    return (10 + sum(b & 0x0F for b in block[:4]) + sum(b >> 4 for b in block[4:7])) & 0x0F
+
+def _gree_decode_block(values):
+    if len(values) < GREE_BLOCK_LEN:
+        raise ValueError(f"Gree: block is too short: {len(values)}")
+    timings = (GREE_LEADING_PULSE, GREE_LEADING_GAP, GREE_PULSE, GREE_GAP_0, GREE_GAP_1)
+    head = values[:GREE_HEAD_LEN]
+    gap = values[GREE_HEAD_LEN]
+    tail = values[GREE_HEAD_LEN + 1:GREE_BLOCK_LEN]
+    if not pulse.in_range(gap, GREE_HALF_GAP):
+        raise ValueError(f"Gree: invalid gap inside a block: {gap}")
+    # distance_decode() does not check the closing pulses
+    for closing in (head[-1], tail[-1]):
+        if not pulse.in_range(closing, GREE_PULSE, GREE_MAX_ERROR_PERCENT):
+            raise ValueError(f"Gree: invalid closing pulse: {closing}")
+    first = pulse.distance_decode(head, *timings, 35, max_error_percent=GREE_MAX_ERROR_PERCENT)
+    if first[4] != GREE_FOOTER:
+        raise ValueError(f"Gree: invalid footer: {first[4]}")
+    # The second half has no header of its own
+    second = pulse.distance_decode([GREE_LEADING_PULSE, GREE_LEADING_GAP] + list(tail), *timings, 32,
+                                   max_error_percent=GREE_MAX_ERROR_PERCENT)
+    block = first[:4] + second
+    if block[7] >> 4 != _gree_checksum(block):
+        raise ValueError("Gree: invalid checksum")
+    return block
+
+def gree_decode(values):
+    """Decode a Gree AC message into "b1=0x...[,b2=0x...]", 8 bytes per block in wire order."""
+    blocks = [_gree_decode_block(values)]
+    pos = GREE_BLOCK_LEN
+    # Up to two more elements are a trailing gap and a glitch. Anything longer
+    # must be a whole block: a partial one would be lost.
+    while len(values) - pos > 2:
+        if not pulse.in_range(values[pos], GREE_BLOCK_GAP):
+            raise ValueError(f"Gree: invalid gap between blocks: {values[pos]}")
+        blocks.append(_gree_decode_block(values[pos + 1:]))
+        pos += 1 + GREE_BLOCK_LEN
+    if len(blocks) > GREE_MAX_BLOCKS:
+        raise ValueError(f"Gree: too many blocks: {len(blocks)}")
+    return ",".join(f"b{n}=0x{bytes(block).hex().upper()}" for n, block in enumerate(blocks, 1))
+
+def gree_encode(**blocks):
+    """Encode a Gree AC message from 8-byte blocks b1, b2, ...
+
+    The checksum nibble is always recalculated, so a code can be edited by hand.
+    """
+    names = [f"b{n}" for n in range(1, len(blocks) + 1)]
+    if not 1 <= len(blocks) <= GREE_MAX_BLOCKS or set(blocks) != set(names):
+        raise ValueError(f"Gree: blocks must be b1, b2, ... without gaps, up to b{GREE_MAX_BLOCKS}")
+    timings = (GREE_LEADING_PULSE, GREE_LEADING_GAP, GREE_PULSE, GREE_GAP_0, GREE_GAP_1)
+    values = []
+    for name in names:
+        value = blocks[name]
+        if not isinstance(value, int) or not 0 <= value < 1 << 64:
+            raise ValueError(f"Gree: '{name}' must be an 8-byte number")
+        block = list(value.to_bytes(8, "big"))
+        block[7] = _gree_checksum(block) << 4 | block[7] & 0x0F
+        if values:
+            values.append(GREE_BLOCK_GAP)
+        values += pulse.distance_encode(block[:4] + [GREE_FOOTER], *timings, 35)
+        values.append(GREE_HALF_GAP)
+        values += pulse.distance_encode(block[4:], *timings, 32)[2:]  # no header
+    return values
+
+
 # Dictionary of supported RC converters
 RC_CONVERTERS = {
     "nec42": (nec42_encode, nec42_decode),
@@ -1123,6 +1215,7 @@ RC_CONVERTERS = {
     "kaseikyo": (kaseikyo_encode, kaseikyo_decode),
     "rca": (rca_encode, rca_decode),
     "pioneer": (pioneer_encode, pioneer_decode),
+    "gree": (gree_encode, gree_decode),
     "midea": (midea_encode, midea_decode),
     "ac": (air_conditioner_encode, air_conditioner_decode),
 }

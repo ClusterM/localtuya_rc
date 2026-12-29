@@ -77,9 +77,12 @@ def test_long_nec_timed_frame_is_kept_raw():
     assert decoded_off != decoded_fan_high
 
 
-def test_two_part_ac_frame_is_kept_raw():
+def test_two_part_ac_frame_with_unknown_checksum_is_kept_raw():
+    """A valid frame of this kind is Gree, see test_gree.py."""
     values = parse_raw(AC_TWO_PART_RAW)
-    assert rc_encoder.rc_auto_decode(values) == "raw:" + AC_TWO_PART_RAW
+    assert values[-2] > 1000
+    values[-2] = 560  # flip the last bit, which belongs to the checksum
+    assert rc_encoder.rc_auto_decode(values) == "raw:" + ",".join(map(str, values))
 
 
 def test_nec_frame_followed_by_repeat_code_is_kept_raw():
