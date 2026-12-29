@@ -112,6 +112,12 @@ remote:
     protocol_version: '3.3'
 ```
 
+### If the device IP address changes
+
+The integration connects to the IP address saved during setup and doesn't look for the device again by itself. If your router gives the device a new address, the remote becomes unavailable and the log shows `Network Error: Unable to Connect` (Err 901), while the Smart Life app may still work through the cloud. To avoid this, reserve a fixed IP address for the device in your router's DHCP settings.
+
+To update the address, go to Settings → Devices & Services → LocalTuyaIR Remote Control, open the menu of the device entry and select "Reconfigure". You can scan the network or enter the new IP address manually. The scan relies on UDP broadcasts, so it may not find the device if it is on another subnet or VLAN, or if Home Assistant runs in Docker without host networking. In that case, find the address in your router and enter it manually. If you use YAML configuration, change `host` and restart Home Assistant.
+
 
 ## How to use
 
